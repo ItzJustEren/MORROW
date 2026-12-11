@@ -3,7 +3,6 @@ name: MARROW Build
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - main
@@ -21,40 +20,29 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract MARROW Source
-        shell: bash
+      - name: Extract Source
         run: |
-          set -euo pipefail
+          set -e
+          mkdir -p marrow-source
+          unzip -q MARROW_Upgrade_Source.zip -d marrow-source
 
-          ZIP="MARROW_Upgrade_Source.zip"
+      - name: Locate Gradle Project
+        run: |
+          PROJECT=$(find marrow-source -type f \
+            -name build.gradle -print -quit)
 
-          if [[ ! -f "$ZIP" ]]; then
-            echo "::error::Source ZIP not found: $ZIP"
+          if [ -z "$PROJECT" ]; then
+            echo "::error::build.gradle not found"
             exit 1
           fi
 
-          mkdir -p .marrow-source
-          unzip -q "$ZIP" -d .marrow-source
+          DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/$DIR" >> "$GITHUB_ENV"
 
-          WRAPPER=$(find .marrow-source \
-            -type f -name gradlew -print -quit)
-
-          if [[ -z "$WRAPPER" ]]; then
-            echo "::error::Gradle Wrapper not found in ZIP!"
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$WRAPPER")"
-          PROJECT_DIR="$(realpath "$PROJECT_DIR")"
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Found project: $PROJECT_DIR"
-
-      - name: Setup Java 21
+      - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -63,27 +51,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Verify Build Environment
-        shell: bash
-        run: |
-          java --version
-          chmod +x gradlew
-          ./gradlew --version
-        working-directory: ${{ env.PROJECT_DIR }}
-
       - name: Build MARROW
-        shell: bash
-        run: |
-          ./gradlew clean build --no-daemon
         working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle clean build --no-daemon
 
-      - name: Upload MARROW JAR
+      - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
           name: MARROW-Build
           path: |
             ${{ env.PROJECT_DIR }}/build/libs/*.jar
             !${{ env.PROJECT_DIR }}/build/libs/*-sources.jar
-            !${{ env.PROJECT_DIR }}/build/libs/*-javadoc.jar
           if-no-files-found: error
-          retention-days: 14
