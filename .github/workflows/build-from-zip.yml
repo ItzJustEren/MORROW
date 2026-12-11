@@ -1,0 +1,95 @@
+name: build-from-zip
+
+on:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-from-zip.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select and extract the newest committed project ZIP
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="$(python3 - <<'PY'
+          import pathlib, subprocess, sys
+
+          archives = list(pathlib.Path('.').glob('*.zip'))
+          if not archives:
+              sys.exit('No project ZIP found in the repository root.')
+
+          def commit_time(path):
+              result = subprocess.run(
+                  ['git', 'log', '-1', '--format=%ct', '--', str(path)],
+                  capture_output=True, text=True, check=True
+              )
+              return int(result.stdout.strip() or '0')
+
+          selected = max(archives, key=lambda p: (commit_time(p), p.name))
+          print(selected)
+          PY
+          )"
+
+          echo "Building archive: $ZIP_FILE"
+          mkdir -p "$RUNNER_TEMP/marrow-project"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/marrow-project"
+
+          BUILD_FILE="$(find "$RUNNER_TEMP/marrow-project" -type f \( -name build.gradle -o -name build.gradle.kts \) -print -quit)"
+          if [[ -z "$BUILD_FILE" ]]; then
+            echo 'Could not find build.gradle or build.gradle.kts in the ZIP.' >&2
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$BUILD_FILE")"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Gradle project: $PROJECT_DIR"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+
+      - name: Build MARROW
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f ./gradlew ]]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon clean build
+          else
+            gradle --no-daemon clean build
+          fi
+
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: marrow-mod
+          path: |
+            ${{ steps.project.outputs.dir }}/build/libs/*.jar
+            !${{ steps.project.outputs.dir }}/build/libs/*-sources.jar
+            !${{ steps.project.outputs.dir }}/build/libs/*-javadoc.jar
+          if-no-files-found: error
+          retention-days: 14
