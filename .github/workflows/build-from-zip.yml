@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -23,7 +23,7 @@ jobs:
           distribution: temurin
           java-version: '8'
 
-      - name: Extract All ZIP Files
+      - name: Extract ZIP Files
         run: |
           mkdir -p extracted
 
@@ -34,39 +34,38 @@ jobs:
             NAME=$(basename "$ZIP" .zip)
             DEST="extracted/$NAME"
 
-            echo "Extracting: $ZIP"
-
             mkdir -p "$DEST"
             unzip -oq "$ZIP" -d "$DEST"
           done
 
-      - name: Build All Gradle Projects
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Projects
+        shell: bash
         run: |
           set -e
 
-          find extracted -type f \( \
-            -name "build.gradle" -o \
-            -name "build.gradle.kts" \
-          \) -print0 |
+          find extracted -type f -name "build.gradle" -print0 |
           while IFS= read -r -d '' FILE; do
 
             DIR=$(dirname "$FILE")
+
+            if [ ! -f "$DIR/settings.gradle" ] && \
+               [ ! -f "$DIR/settings.gradle.kts" ]; then
+              echo "Skipping: $DIR (settings.gradle missing)"
+              continue
+            fi
 
             echo "Building: $DIR"
 
             cd "$GITHUB_WORKSPACE/$DIR"
 
-            if [ -f gradlew ]; then
-              chmod +x gradlew
-              ./gradlew clean build --no-daemon
-            else
-              echo "Gradle wrapper missing: $DIR"
-              exit 1
-            fi
+            gradle clean build --no-daemon
 
           done
 
-      - name: Collect JAR Files
+      - name: Collect JARs
         if: always()
         run: |
           mkdir -p build-results
@@ -74,10 +73,10 @@ jobs:
           find extracted -type f -path "*/build/libs/*.jar" \
             -exec cp {} build-results/ \;
 
-      - name: Upload Builds
+      - name: Upload JAR
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: All-Gradle-Builds
+          name: Marrow-Builds
           path: build-results/
           if-no-files-found: warn
